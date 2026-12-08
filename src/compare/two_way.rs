@@ -57,58 +57,72 @@ pub fn compare_two(dict: &FstDictionary, tree: FamilyTree, cfg: &Cfg) {
             let word_counts_a = fam_a.word_counts_for_side(side_variant, dict);
             let word_counts_b = fam_b.word_counts_for_side(side_variant, dict);
 
-            let collect_sorted = |counts: &HashMap<String, f64>| -> Vec<(String, f64)> {
-                word_intersection
-                    .iter()
-                    .map(|low_word| {
-                        let display_word = original_set_a
-                            .get(low_word)
-                            .or_else(|| original_set_b.get(low_word))
-                            .map(String::as_str)
-                            .unwrap_or(low_word);
-                        let canon = get_correct_capitalization_of_string(dict, display_word);
-                        let freq = counts
-                            .get(&canon)
-                            .or_else(|| counts.get(display_word))
-                            .or_else(|| counts.get(low_word))
-                            .copied()
-                            .unwrap_or(0.0);
-                        (canon, freq)
-                    })
-                    .sorted_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)))
-                    .collect()
-            };
+            let total_a: f64 = word_counts_a.values().sum();
+            let total_b: f64 = word_counts_b.values().sum();
 
-            let list_a = collect_sorted(&word_counts_a);
-            let list_b = collect_sorted(&word_counts_b);
-            let max_freq = list_a
-                .first()
-                .map(|x| x.1)
-                .unwrap_or(0.0)
-                .max(list_b.first().map(|x| x.1).unwrap_or(0.0));
+            let lookup_freq =
+                |counts: &HashMap<String, f64>, canon: &str, display: &str, low: &str| -> f64 {
+                    counts
+                        .get(canon)
+                        .or_else(|| counts.get(display))
+                        .or_else(|| counts.get(low))
+                        .copied()
+                        .unwrap_or(0.0)
+                };
 
-            let format_list = |list: Vec<(String, f64)>| -> String {
-                list.into_iter()
-                    .map(|(word, freq)| format_pos_w_count(&word, freq, max_freq))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            };
+            let mut shared: Vec<(String, f64, f64, f64)> = word_intersection
+                .iter()
+                .map(|low_word| {
+                    let display_word = original_set_a
+                        .get(low_word)
+                        .or_else(|| original_set_b.get(low_word))
+                        .map(String::as_str)
+                        .unwrap_or(low_word);
+                    let canon = get_correct_capitalization_of_string(dict, display_word);
 
-            let output = format_side_comparison(
-                side_variant,
-                &format!("{label} common"),
-                SideCol {
-                    words: &format_list(list_a),
-                    fam: fam_name_a,
-                    color: ORANGE,
-                },
-                SideCol {
-                    words: &format_list(list_b),
-                    fam: fam_name_b,
-                    color: RED,
-                },
+                    let freq_a = lookup_freq(&word_counts_a, &canon, display_word, low_word);
+                    let freq_b = lookup_freq(&word_counts_b, &canon, display_word, low_word);
+
+                    let share_a = if total_a > 0.0 { freq_a / total_a } else { 0.0 };
+                    let share_b = if total_b > 0.0 { freq_b / total_b } else { 0.0 };
+                    let max_share = share_a.max(share_b);
+
+                    let balance = if max_share > 0.0 {
+                        share_a.min(share_b) / max_share
+                    } else {
+                        0.0
+                    };
+                    let volume = (freq_a * freq_b).sqrt();
+                    let score = balance * volume;
+
+                    (canon, freq_a, freq_b, score)
+                })
+                .collect();
+
+            shared.sort_by(|a, b| b.3.total_cmp(&a.3).then_with(|| a.0.cmp(&b.0)));
+
+            let max_freq = shared
+                .iter()
+                .map(|(_, fa, fb, _)| fa.max(*fb))
+                .fold(0.0_f64, f64::max);
+
+            let formatted_words = shared
+                .into_iter()
+                .map(|(word, freq_a, freq_b, _)| {
+                    // Reuses your existing rounding, trailing-zero trim, and '˙' formatting
+                    let sup_a = format_pos_w_count("", freq_a, max_freq);
+                    let sup_b = format_pos_w_count("", freq_b, max_freq);
+                    format!("{word}{}ᐟ{}", sup_a.c(ORANGE), sup_b.c(RED))
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+
+            println!(
+                " {} {}: {}",
+                label.c(BLUE),
+                "common".c(BLUE),
+                formatted_words
             );
-            println!("{}", output.c(BLUE));
         }
 
         // --- Parts of Speech (Pos) Set Processing ---
