@@ -44,6 +44,14 @@ enum NgramType {
 // URL BUILDING AND API FETCHING
 // ============================================================================
 
+const MAX_NGRAM_TOKENS: usize = 7;
+
+/// Checks if an alternative exceeds Google Ngrams' 7-token limit
+/// once a leading or trailing `*` wildcard is added.
+fn exceeds_token_limit(raw: &str) -> bool {
+    raw.split_whitespace().count() + 1 > MAX_NGRAM_TOKENS
+}
+
 /// Builds the Google Ngrams API URL for fetching JSON data
 ///
 /// Constructs a query that requests wildcard expansions for each alternative.
@@ -61,9 +69,25 @@ pub fn build_url(cfg: &Cfg) -> url::Url {
     const L: &str = "[";
     const R: &str = "]";
 
+    let mut warned_too_long: HashSet<String> = HashSet::new();
+
     let content = cfg
         .alternatives
         .iter()
+        .filter(|t| {
+            if exceeds_token_limit(&t.raw) {
+                let base = t.raw.to_lowercase();
+                if warned_too_long.insert(base) {
+                    eprintln!(
+                        "⚠️ Skipping \"{}\" (exceeds Google Ngrams' {}-token limit with wildcard)",
+                        t.raw, MAX_NGRAM_TOKENS
+                    );
+                }
+                false
+            } else {
+                true
+            }
+        })
         .map(|t| {
             let i = t.raw.contains(['\'', '’']) as usize;
             let (l, r) = (&L[..i], &R[..i]);
@@ -178,6 +202,9 @@ fn parse(cfg: &Cfg, items: Vec<NgramItem>) -> Result<Vec<crate::Row>, Box<dyn st
     // Warn once per base term if none of its case variants produced any expansion hits
     let mut warned_bases: HashSet<String> = HashSet::new();
     for alt in &cfg.alternatives {
+        if exceeds_token_limit(&alt.raw) {
+            continue;
+        }
         let base = alt.raw.to_lowercase();
         if !seen_bases.contains(&base) && warned_bases.insert(base.clone()) {
             eprintln!("⚠️ Zero Ngram hits for: \"{}\"", base);
