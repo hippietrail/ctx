@@ -181,7 +181,7 @@ pub fn compare_n(dict: &FstDictionary, tree: FamilyTree, cfg: &Cfg) {
                 return Vec::new();
             };
             map.iter()
-                .sorted_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)))
+                .sorted_by(|a, b| b.1.total_cmp(a.1).then_with(|| a.0.cmp(b.0)))
                 .take(3)
                 .map(|(word, &freq)| (word.clone(), freq))
                 .collect()
