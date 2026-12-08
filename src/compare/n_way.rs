@@ -9,11 +9,12 @@ use itertools::Itertools;
 use crate::{
     colour::{BLUE, CYAN, Colour, GREEN, MAGENTA, ORANGE, RED, YELLOW},
     compare::{
-        SideCol, format_n_side_comparison, format_pos_w_count, format_word_diff,
-        get_correct_capitalization_of_string, is_meaningful_word,
+        PosEntry, SideCol, format_multi_pos, format_n_side_comparison, format_pos_w_count,
+        format_single_pos, format_word_diff, get_correct_capitalization_of_string,
+        is_meaningful_word, print_section,
     },
     config::Cfg,
-    pos::{Pos, pos_info},
+    pos::Pos,
     types::FamilyTree,
 };
 
@@ -37,7 +38,6 @@ pub fn compare_n(dict: &FstDictionary, tree: FamilyTree, cfg: &Cfg) {
 
     let analyze_side = |side_variant: crate::Side, label: &str| {
         let side_color = [GREEN, CYAN][side_variant as usize];
-        println!("=== {} {} ===", label.c(side_color), "WORDS".c(YELLOW));
 
         // 1. Collect original-case and lowercased sets per family
         let mut orig_sets: Vec<HashSet<String>> = Vec::with_capacity(n);
@@ -57,7 +57,7 @@ pub fn compare_n(dict: &FstDictionary, tree: FamilyTree, cfg: &Cfg) {
         let all_orig: HashSet<String> = orig_sets.iter().flatten().cloned().collect();
         let empty_set = HashSet::new();
 
-        // 2. Map every unique lowercase word to the bitmask (or Vec<usize>) of families containing it
+        // 2. Map every unique lowercase word to the Vec<usize> of families containing it
         let mut word_owners: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for (idx, set) in lower_sets.iter().enumerate() {
             for word in set {
@@ -83,26 +83,32 @@ pub fn compare_n(dict: &FstDictionary, tree: FamilyTree, cfg: &Cfg) {
             }
         }
 
-        // Print exclusive words per family (matching compare_two style)
+        let mut word_lines = Vec::new();
+
+        // Collect exclusive words per family (matching compare_two style)
         for (i, (name, _, color)) in families.iter().enumerate() {
             if exclusive[i].is_empty() {
                 continue;
             }
             let diff_str = format_word_diff(&exclusive[i], &orig_sets[i], &all_orig, dict, *color);
-            println!(" {label} {}: {}", name.c(*color), diff_str);
+            if !diff_str.is_empty() {
+                word_lines.push(format!(" {label} {}: {}", name.c(*color), diff_str));
+            }
         }
 
-        // Print partial overlaps (2..n families) so pairwise battleground words aren't lost!
+        // Collect partial overlaps (2..n families) so pairwise battleground words aren't lost!
         for (owners, words) in &partial {
             let subset_label = owners
                 .iter()
                 .map(|&idx| format!("{}", families[idx].0.c(families[idx].2)))
                 .join(" + ");
             let diff_str = format_word_diff(words, &all_orig, &empty_set, dict, YELLOW);
-            println!(" {label} [{subset_label}]: {diff_str}");
+            if !diff_str.is_empty() {
+                word_lines.push(format!(" {label} [{subset_label}]: {diff_str}"));
+            }
         }
 
-        // Print words common to all N families with superscript relative frequencies
+        // Collect words common to all N families with superscript relative frequencies
         if cfg.common_words && !common_all.is_empty() {
             let counts_per_fam: Vec<HashMap<String, f64>> = families
                 .iter()
@@ -158,12 +164,12 @@ pub fn compare_n(dict: &FstDictionary, tree: FamilyTree, cfg: &Cfg) {
                 .collect();
 
             let output = format_n_side_comparison(side_variant, &format!("{label} common"), &cols);
-            println!("{}", output.c(BLUE));
+            word_lines.push(output.c(BLUE).to_string());
         }
 
-        // --- Parts of Speech (POS) Processing ---
-        println!("=== {} {} ===", label.c(side_color), "POS".c(MAGENTA));
+        print_section(label, side_color, "WORDS", YELLOW, &word_lines);
 
+        // --- Parts of Speech (POS) Processing ---
         let pos_counts: Vec<HashMap<&'static Pos, HashMap<String, f64>>> = families
             .iter()
             .map(|(_, fam_map, _)| fam_map.pos_to_word_counts_for_side(side_variant, dict))
@@ -176,73 +182,36 @@ pub fn compare_n(dict: &FstDictionary, tree: FamilyTree, cfg: &Cfg) {
             }
         }
 
-        let top_words_for = |words_map: Option<&HashMap<String, f64>>| -> Vec<(String, f64)> {
-            let Some(map) = words_map else {
-                return Vec::new();
-            };
-            map.iter()
-                .sorted_by(|a, b| b.1.total_cmp(a.1).then_with(|| a.0.cmp(b.0)))
-                .take(3)
-                .map(|(word, &freq)| (word.clone(), freq))
-                .collect()
-        };
+        let mut pos_lines = Vec::new();
 
         for (pos, owners) in pos_owners {
-            let info = pos_info(pos);
-            let pos_label = format!("{}{}", info.emoji, info.letter);
-
             if owners.len() == 1 {
                 let idx = owners[0];
                 let (name, _, color) = &families[idx];
-                let top = top_words_for(pos_counts[idx].get(pos));
-                if top.is_empty() {
-                    continue;
+                if let Some(line) =
+                    format_single_pos(side_variant, pos, pos_counts[idx].get(pos), name, *color)
+                {
+                    pos_lines.push(line);
                 }
-                let max_freq = top[0].1;
-                let words_str = top
-                    .into_iter()
-                    .map(|(word, freq)| format_pos_w_count(&word, freq, max_freq))
-                    .join(" ");
-
-                let output = match side_variant {
-                    crate::Side::Before => format!(" {pos_label} : {words_str} : {name}"),
-                    crate::Side::After => format!(" {pos_label} : {name} : {words_str}"),
-                };
-                println!("{}", output.c(*color));
             } else if owners.len() < n || cfg.common_pos {
-                let tops: Vec<Vec<(String, f64)>> = owners
+                let entries: Vec<PosEntry<'_>> = owners
                     .iter()
-                    .map(|&idx| top_words_for(pos_counts[idx].get(pos)))
-                    .collect();
-
-                let max_freq = tops
-                    .iter()
-                    .filter_map(|t| t.first().map(|x| x.1))
-                    .fold(0.0_f64, f64::max);
-
-                let rendered: Vec<String> = tops
-                    .into_iter()
-                    .map(|top| {
-                        top.into_iter()
-                            .map(|(word, freq)| format_pos_w_count(&word, freq, max_freq))
-                            .join(" ")
+                    .map(|&idx| {
+                        (
+                            families[idx].0.as_str(),
+                            families[idx].2,
+                            pos_counts[idx].get(pos),
+                        )
                     })
                     .collect();
 
-                let cols: Vec<SideCol<'_>> = owners
-                    .iter()
-                    .zip(rendered.iter())
-                    .map(|(&idx, words)| SideCol {
-                        words,
-                        fam: &families[idx].0,
-                        color: families[idx].2,
-                    })
-                    .collect();
-
-                let output = format_n_side_comparison(side_variant, &pos_label, &cols);
-                println!("{}", output.c(BLUE));
+                if let Some(line) = format_multi_pos(side_variant, pos, &entries) {
+                    pos_lines.push(line);
+                }
             }
         }
+
+        print_section(label, side_color, "POS", MAGENTA, &pos_lines);
     };
 
     analyze_side(crate::Side::Before, "Before");
