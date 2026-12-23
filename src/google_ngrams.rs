@@ -79,7 +79,7 @@ pub fn build_url(cfg: &Cfg) -> url::Url {
                 let base = t.raw.to_lowercase();
                 if warned_too_long.insert(base) {
                     eprintln!(
-                        "⚠️ Skipping \"{}\" (exceeds Google Ngrams' {}-token limit with wildcard)",
+                        "⚠️ Skipping \"{}\" (with '*' wildcard, exceeds Google Ngrams' {}-token limit)",
                         t.raw, MAX_NGRAM_TOKENS
                     );
                 }
