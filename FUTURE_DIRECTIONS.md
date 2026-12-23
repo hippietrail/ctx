@@ -182,3 +182,5 @@ Raw text → Normalization → Tokenization → POS lookup → Hierarchical orga
 - Manual verification of confusable pairs
 - Cross-validation with dictionaries
 - False positive/negative analysis
+
+- **Future**: Show user-specified family members in parentheses in headings (e.g., `“finger nail” (fingernail) vs. “toenail” (toe nail)`), omitting auto-expanded case forms

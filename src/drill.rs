@@ -192,8 +192,12 @@ pub fn build_drill_jobs(
                 Side::Before => format!("{} {}", cand.word, alt.raw),
                 Side::After => format!("{} {}", alt.raw, cand.word),
             };
+            let expanded_fam = alt.fam.as_ref().map(|f| match cand.side {
+                Side::Before => format!("{} {f}", cand.word),
+                Side::After => format!("{f} {}", cand.word),
+            });
             signature.push(expanded_phrase.clone());
-            child.add_alternative(&expanded_phrase, alt.fam.clone(), debug);
+            child.add_alternative(&expanded_phrase, expanded_fam, debug);
         }
         child.normalize_families();
 
