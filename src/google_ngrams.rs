@@ -30,10 +30,16 @@ fn exceeds_token_limit(raw: &str) -> bool {
 }
 
 pub fn build_url(job: &ComparisonJob, cfg: &Cfg) -> url::Url {
-    // let base = ["https://", "google.com", "/ngrams/json"].concat();
-    // scheme is h-t-t-p-s colon slash slash, host is books dot google dot com, path is slash ngrams slash json
-    // let base = ["https://", "books.google.com", "/ngrams/json"].concat();
-    let base = ["https://", "books", ".", "google", ".", "com", "/ngrams/json"].concat();
+    let base = [
+        "https://",
+        "books",
+        ".",
+        "google",
+        ".",
+        "com",
+        "/ngrams/json",
+    ]
+    .concat();
     let mut url = url::Url::parse(&base).unwrap();
 
     const L: &str = "[";
@@ -120,7 +126,9 @@ fn parse(
                     for alt in &job.alternatives {
                         eprintln!("  - {} (raw: {})", alt.jfmt, alt.raw);
                     }
-                    return Err("Alternative from Google Ngrams not found in job alternatives".into());
+                    return Err(
+                        "Alternative from Google Ngrams not found in job alternatives".into(),
+                    );
                 }
             };
 

@@ -14,6 +14,7 @@ fn base_cfg() -> Cfg {
         common_words: false,
         common_pos: true,
         raw_tokens: false,
+        drill: false,
     }
 }
 
@@ -114,4 +115,54 @@ fn live_api_edge_cases_return_expansions() {
             "Expected live Google Ngrams hits for normalized alt: {expected_alt}"
         );
     }
+}
+
+#[test]
+fn drill_ranks_most_evenly_split_across_both_sides() {
+    use crate::Side;
+    use crate::drill::{build_drill_jobs, rank_common_candidates};
+    use crate::types::{ContextEntry, FamilyTree};
+    use harper_core::spell::FstDictionary;
+
+    let dict = FstDictionary::curated();
+    let mut tree = FamilyTree::default();
+
+    // Family A ("at all cost"): "avoided" = 10, "must" = 50 (Before); "to" = 40 (After)
+    // Family B ("at all costs"): "avoided" = 90, "must" = 50 (Before); "to" = 60 (After)
+    for (fam, side, word, freq) in [
+        ("at all cost", Side::Before, "avoided", 10.0),
+        ("at all costs", Side::Before, "avoided", 90.0),
+        ("at all cost", Side::Before, "must", 50.0),
+        ("at all costs", Side::Before, "must", 50.0),
+        ("at all cost", Side::After, "to", 40.0),
+        ("at all costs", Side::After, "to", 60.0),
+        ("at all cost", Side::Before, "rare", 0.01),
+        ("at all costs", Side::Before, "rare", 0.01),
+    ] {
+        tree.entry(Some(fam.into()))
+            .or_default()
+            .entry(fam.into())
+            .or_default()
+            .entry(side)
+            .or_default()
+            .entry(word.into())
+            .or_insert_with(|| ContextEntry {
+                poses: Default::default(),
+                freq,
+            });
+    }
+
+    let cands = rank_common_candidates(&tree, &dict, 10);
+    // "rare" filtered by noise floor; remaining ordered by evenness: must (50/50) -> to (40/60) -> avoided (10/90)
+    let words: Vec<&str> = cands.iter().map(|c| c.word.as_str()).collect();
+    assert_eq!(words, vec!["must", "to", "avoided"]);
+
+    let mut seed = ComparisonJob::default();
+    seed.add_alternative("at all costs", Some("costs".into()), false);
+    seed.add_alternative("at all cost", Some("cost".into()), false);
+
+    let jobs = build_drill_jobs(&seed, &cands, false);
+    assert_eq!(jobs.len(), 3);
+    assert_eq!(jobs[0].alternatives[0].raw, "must at all costs");
+    assert_eq!(jobs[1].alternatives[0].raw, "at all costs to");
 }
