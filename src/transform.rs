@@ -1,66 +1,33 @@
-// ============================================================================
-// ALTERNATIVES TRANSFORMATION PIPELINE
-// ============================================================================
-//! Level of indirection between raw command-line parsing and query execution.
-//!
-//! This module provides a programmatic transformation stage for `cfg.alternatives`
-//! before n-grams are queried from Google Ngrams or analyzed.
-//!
-//! ### Pipeline Stages:
-//! 1. **Casing & Orthographic Expansion (`--expand-families`)**:
-//!    - Generates Sentence case, Title Case, and ALL CAPS variants for each phrase.
-//!
-//! 2. **Affixing (Prepending / Appending words)** *(Planned)*:
-//!    - Prepending or appending context words, particles, or grammatical frames
-//!      (e.g., prepending modals "will", "can", or "to", or appending prepositions).
-//!
-//! 3. **Verb Lemma Inflection Expansion** *(Planned)*:
-//!    - Detecting verb lemmas within alternatives and expanding them automatically
-//!      into their full inflection paradigm (e.g. "look forward to" -> "looks forward to",
-//!      "looked forward to", "looking forward to").
-
 use std::collections::HashSet;
 
 use crate::Alternative;
 use crate::config::Cfg;
+use crate::job::ComparisonJob;
 
-/// Programmatically modifies the set of alternatives in the configuration.
-///
-/// This function is called immediately after CLI argument parsing and before
-/// any remote queries or analysis pipelines are executed.
-pub fn transform_alternatives(cfg: &mut Cfg) -> Result<(), Box<dyn std::error::Error>> {
-    // ------------------------------------------------------------------------
-    // Transformation pipeline passes:
-    // ------------------------------------------------------------------------
-
-    // 1. Orthographic / casing expansion if requested
+/// Programmatically modifies the set of alternatives in a `ComparisonJob`.
+pub fn transform_alternatives(
+    job: &mut ComparisonJob,
+    cfg: &Cfg,
+) -> Result<(), Box<dyn std::error::Error>> {
     if cfg.expand_families {
-        expand_family_casings(cfg);
+        expand_family_casings(job, cfg.debug);
     }
-
-    // 2. Future: Verb lemma expansion
-    //   expand_verb_lemmas(cfg)?;
-
-    // 3. Future: Affixing (prepending / appending words)
-    //   apply_affixes(cfg, &prefix, &suffix)?;
 
     Ok(())
 }
 
 /// Generates sentence-capitalized, titlecase, and ALL CAPS variants for each alternative.
-fn expand_family_casings(cfg: &mut Cfg) {
+fn expand_family_casings(job: &mut ComparisonJob, debug: bool) {
     let mut xpanded = Vec::<Alternative>::new();
     let mut seen = HashSet::new();
 
-    // Pre-populate with existing raw alternatives to avoid redundant duplicates
-    for alt in &cfg.alternatives {
+    for alt in &job.alternatives {
         seen.insert(alt.raw.clone());
     }
 
-    for alt in cfg.alternatives.iter() {
+    for alt in job.alternatives.iter() {
         let (raw, fam): (&String, &Option<String>) = (&alt.raw, &alt.fam);
 
-        // Split into owned strings so we can manipulate and reuse them
         let parts: Vec<String> = raw.split(&[' ', '-'][..]).map(|s| s.to_string()).collect();
 
         if parts.is_empty() || parts[0].is_empty() {
@@ -74,7 +41,6 @@ fn expand_family_casings(cfg: &mut Cfg) {
             Some(first) => first.to_uppercase().collect::<String>() + sentence_chars.as_str(),
         };
 
-        // Recombine the first titlecase word with the rest of the original words
         let mut sentence_version = first_part_titlecase;
         if parts.len() > 1 {
             sentence_version.push(' ');
@@ -82,7 +48,7 @@ fn expand_family_casings(cfg: &mut Cfg) {
         }
 
         if seen.insert(sentence_version.clone()) {
-            if cfg.debug {
+            if debug {
                 println!("🧩 SC {}", sentence_version);
             }
             xpanded.push(Alternative {
@@ -106,7 +72,7 @@ fn expand_family_casings(cfg: &mut Cfg) {
             .join(" ");
 
         if seen.insert(titlecase_version.clone()) {
-            if cfg.debug {
+            if debug {
                 println!("🧩 TC {}", titlecase_version);
             }
             xpanded.push(Alternative {
@@ -124,7 +90,7 @@ fn expand_family_casings(cfg: &mut Cfg) {
             .join(" ");
 
         if seen.insert(all_caps_version.clone()) {
-            if cfg.debug {
+            if debug {
                 println!("🧩 AC {}", all_caps_version);
             }
             xpanded.push(Alternative {
@@ -135,5 +101,5 @@ fn expand_family_casings(cfg: &mut Cfg) {
         }
     }
 
-    cfg.alternatives.extend(xpanded);
+    job.alternatives.extend(xpanded);
 }

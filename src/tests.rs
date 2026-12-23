@@ -1,13 +1,13 @@
 use crate::config::Cfg;
 use crate::google_ngrams::{build_url, parse_items_for_test};
+use crate::job::ComparisonJob;
 use crate::transform::transform_alternatives;
 
 fn base_cfg() -> Cfg {
     Cfg {
         debug: false,
         raw: false,
-        alternatives: Vec::new(),
-        has_families: false,
+        initial_job: ComparisonJob::default(),
         since_year: None,
         until_year: None,
         expand_families: false,
@@ -19,19 +19,20 @@ fn base_cfg() -> Cfg {
 
 #[test]
 fn hyphen_and_apostrophe_normalization() {
-    let mut cfg = base_cfg();
-    cfg.add_alternative("wide-ranging", None);
-    cfg.add_alternative("'tis", None);
-    cfg.add_alternative("nother'", None);
-    cfg.add_alternative("don't", None);
+    let cfg = base_cfg();
+    let mut job = ComparisonJob::default();
+    job.add_alternative("wide-ranging", None, false);
+    job.add_alternative("'tis", None, false);
+    job.add_alternative("nother'", None, false);
+    job.add_alternative("don't", None, false);
 
-    assert_eq!(cfg.alternatives[0].raw, "wide-ranging");
-    assert_eq!(cfg.alternatives[0].jfmt, "wide - ranging");
-    assert_eq!(cfg.alternatives[1].jfmt, "' tis");
-    assert_eq!(cfg.alternatives[2].jfmt, "nother '");
-    assert_eq!(cfg.alternatives[3].jfmt, "don't");
+    assert_eq!(job.alternatives[0].raw, "wide-ranging");
+    assert_eq!(job.alternatives[0].jfmt, "wide - ranging");
+    assert_eq!(job.alternatives[1].jfmt, "' tis");
+    assert_eq!(job.alternatives[2].jfmt, "nother '");
+    assert_eq!(job.alternatives[3].jfmt, "don't");
 
-    let url = build_url(&cfg).to_string();
+    let url = build_url(&job, &cfg).to_string();
     assert!(url.contains("%5B*+don%27t%5D"));
     assert!(url.contains("%5Bdon%27t+*%5D"));
 }
@@ -40,15 +41,14 @@ fn hyphen_and_apostrophe_normalization() {
 fn case_expansion_deduplicates_single_words_and_uppercase_tokens() {
     let mut cfg = base_cfg();
     cfg.expand_families = true;
-    cfg.add_alternative("I", None);
-    cfg.add_alternative("affect", None);
+    let mut job = ComparisonJob::default();
+    job.add_alternative("I", None, false);
+    job.add_alternative("affect", None, false);
 
-    transform_alternatives(&mut cfg).unwrap();
+    transform_alternatives(&mut job, &cfg).unwrap();
 
-    let raws: Vec<&str> = cfg.alternatives.iter().map(|a| a.raw.as_str()).collect();
-    // "I" already matches Sentence, Title, and ALL CAPS -> no duplicates
+    let raws: Vec<&str> = job.alternatives.iter().map(|a| a.raw.as_str()).collect();
     assert_eq!(raws.iter().filter(|&&r| r == "I").count(), 1);
-    // "affect" expands to "Affect" (Sentence == Title deduplicated) and "AFFECT"
     assert_eq!(raws, vec!["I", "affect", "Affect", "AFFECT"]);
 }
 
@@ -57,10 +57,11 @@ fn year_bounds_and_token_limit_in_url() {
     let mut cfg = base_cfg();
     cfg.since_year = Some(['1', '9', '6', '2']);
     cfg.until_year = Some(['2', '0', '0', '0']);
-    cfg.add_alternative("one two three four five six seven", None);
-    cfg.add_alternative("at all costs", None);
+    let mut job = ComparisonJob::default();
+    job.add_alternative("one two three four five six seven", None, false);
+    job.add_alternative("at all costs", None, false);
 
-    let url = build_url(&cfg).to_string();
+    let url = build_url(&job, &cfg).to_string();
     assert!(url.contains("year_start=1962"));
     assert!(url.contains("year_end=2000"));
     assert!(!url.contains("seven"));
@@ -69,9 +70,9 @@ fn year_bounds_and_token_limit_in_url() {
 
 #[test]
 fn json_expansion_maps_jfmt_back_to_raw() {
-    let mut cfg = base_cfg();
-    cfg.add_alternative("wide-ranging", Some("fam1".into()));
-    cfg.add_alternative("narrow", Some("fam2".into()));
+    let mut job = ComparisonJob::default();
+    job.add_alternative("wide-ranging", Some("fam1".into()), false);
+    job.add_alternative("narrow", Some("fam2".into()), false);
 
     let mock_json = serde_json::json!([
         {
@@ -88,7 +89,7 @@ fn json_expansion_maps_jfmt_back_to_raw() {
         }
     ]);
 
-    let rows = parse_items_for_test(&cfg, serde_json::from_value(mock_json).unwrap()).unwrap();
+    let rows = parse_items_for_test(&job, serde_json::from_value(mock_json).unwrap()).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].alt, "wide-ranging");
     assert_eq!(rows[0].ctx, "very");
@@ -100,11 +101,12 @@ fn json_expansion_maps_jfmt_back_to_raw() {
 fn live_api_edge_cases_return_expansions() {
     let mut cfg = base_cfg();
     cfg.since_year = Some(['1', '9', '6', '2']);
-    cfg.add_alternative("wide-ranging", Some("f1".into()));
-    cfg.add_alternative("'tis", Some("f1".into()));
-    cfg.add_alternative("don't", Some("f2".into()));
+    let mut job = ComparisonJob::default();
+    job.add_alternative("wide-ranging", Some("f1".into()), false);
+    job.add_alternative("'tis", Some("f1".into()), false);
+    job.add_alternative("don't", Some("f2".into()), false);
 
-    let rows = crate::google_ngrams::fetch_google_ngrams(&cfg).expect("API request failed");
+    let rows = crate::google_ngrams::fetch_google_ngrams(&job, &cfg).expect("API request failed");
 
     for expected_alt in ["wide-ranging", "' tis", "don't"] {
         assert!(
