@@ -25,7 +25,7 @@ fn get_canon_case(dict: &FstDictionary, s: &str) -> (bool, String) {
 // DATA STRUCTURES
 // ============================================================================
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct FamilyTree(pub HashMap<Option<String>, AlternativeMap>);
 
 impl FamilyTree {
@@ -43,7 +43,7 @@ impl FamilyTree {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct AlternativeMap(pub HashMap<String, SideMap>);
 
 impl AlternativeMap {
@@ -101,7 +101,7 @@ impl AlternativeMap {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct SideMap(pub HashMap<crate::Side, ContextSet>);
 
 impl SideMap {
@@ -112,13 +112,13 @@ impl SideMap {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct ContextEntry {
     pub poses: HashSet<&'static Pos>,
     pub freq: f64,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct ContextSet(pub HashMap<String, ContextEntry>);
 
 impl ContextSet {

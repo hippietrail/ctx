@@ -14,7 +14,7 @@ fn base_cfg() -> Cfg {
         common_words: false,
         common_pos: true,
         raw_tokens: false,
-        drill: false,
+        drill: None,
     }
 }
 
@@ -120,15 +120,13 @@ fn live_api_edge_cases_return_expansions() {
 #[test]
 fn drill_ranks_most_evenly_split_across_both_sides() {
     use crate::Side;
-    use crate::drill::{build_drill_jobs, rank_common_candidates};
+    use crate::drill::{DrillMode, build_drill_jobs, plan_drill};
     use crate::types::{ContextEntry, FamilyTree};
     use harper_core::spell::FstDictionary;
 
     let dict = FstDictionary::curated();
     let mut tree = FamilyTree::default();
 
-    // Family A ("at all cost"): "avoided" = 10, "must" = 50 (Before); "to" = 40 (After)
-    // Family B ("at all costs"): "avoided" = 90, "must" = 50 (Before); "to" = 60 (After)
     for (fam, side, word, freq) in [
         ("at all cost", Side::Before, "avoided", 10.0),
         ("at all costs", Side::Before, "avoided", 90.0),
@@ -152,16 +150,25 @@ fn drill_ranks_most_evenly_split_across_both_sides() {
             });
     }
 
-    let cands = rank_common_candidates(&tree, &dict, 10);
-    // "rare" filtered by noise floor; remaining ordered by evenness: must (50/50) -> to (40/60) -> avoided (10/90)
-    let words: Vec<&str> = cands.iter().map(|c| c.word.as_str()).collect();
+    let normal_plan = plan_drill(&tree, &dict, DrillMode::Normal, 10);
+    let words: Vec<&str> = normal_plan
+        .selected
+        .iter()
+        .map(|c| c.word.as_str())
+        .collect();
     assert_eq!(words, vec!["must", "to", "avoided"]);
+    assert_eq!(normal_plan.skipped.len(), 1);
+    assert_eq!(normal_plan.skipped[0].candidate.word, "rare");
+
+    let rare_plan = plan_drill(&tree, &dict, DrillMode::Rare, 10);
+    assert_eq!(rare_plan.selected.len(), 1);
+    assert_eq!(rare_plan.selected[0].word, "rare");
 
     let mut seed = ComparisonJob::default();
     seed.add_alternative("at all costs", Some("costs".into()), false);
     seed.add_alternative("at all cost", Some("cost".into()), false);
 
-    let jobs = build_drill_jobs(&seed, &cands, false);
+    let jobs = build_drill_jobs(&seed, &normal_plan.selected, false);
     assert_eq!(jobs.len(), 3);
     assert_eq!(jobs[0].alternatives[0].raw, "must at all costs");
     assert_eq!(jobs[1].alternatives[0].raw, "at all costs to");

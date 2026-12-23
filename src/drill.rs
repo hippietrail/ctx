@@ -3,8 +3,9 @@ use std::collections::HashSet;
 use harper_core::spell::FstDictionary;
 
 use crate::Side;
+use crate::colour::{BLUE, Colour, ORANGE, RED};
 use crate::compare::is_meaningful_word;
-use crate::job::ComparisonJob;
+use crate::job::{AnalysisResult, ComparisonJob};
 use crate::types::FamilyTree;
 
 /// Default number of top evenly-split `common` collocation candidates to drill per hop.
@@ -17,6 +18,12 @@ use crate::types::FamilyTree;
 /// - `--drill-format=<full|compact>`: Control verbosity of drilled sub-job output
 pub const DEFAULT_DRILL_LIMIT: usize = 10;
 const MIN_RELATIVE_VOLUME: f64 = 0.01;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DrillMode {
+    Normal,
+    Rare,
+}
 
 #[derive(Debug, Clone)]
 pub struct DrillCandidate {
@@ -39,6 +46,18 @@ impl DrillCandidate {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct SkippedCandidate {
+    pub candidate: DrillCandidate,
+    pub reason: &'static str,
+}
+
+#[derive(Debug, Default)]
+pub struct DrillPlan {
+    pub selected: Vec<DrillCandidate>,
+    pub skipped: Vec<SkippedCandidate>,
+}
+
 /// Normalized binary Shannon entropy in [0.0, 1.0]:
 /// 1.0 = exact 50/50 split, 0.0 = 100/0 lopsided split.
 pub fn binary_evenness(freq_a: f64, freq_b: f64) -> f64 {
@@ -51,15 +70,16 @@ pub fn binary_evenness(freq_a: f64, freq_b: f64) -> f64 {
     (-(p * p.ln() + q * q.ln())) / std::f64::consts::LN_2
 }
 
-/// Extracts and ranks shared (`common`) context words across both sides (`Before` and `After`)
-/// from a 2-way `FamilyTree`, ordered by most evenly split frequency ratio.
-pub fn rank_common_candidates(
+/// Partitions and ranks shared (`common`) context words across both sides (`Before` and `After`)
+/// into `selected` trails to drill and `skipped` trails for the post-drill summary.
+pub fn plan_drill(
     tree: &FamilyTree,
     dict: &FstDictionary,
+    mode: DrillMode,
     limit: usize,
-) -> Vec<DrillCandidate> {
+) -> DrillPlan {
     if tree.len() != 2 {
-        return Vec::new();
+        return DrillPlan::default();
     }
 
     let mut keys: Vec<Option<String>> = tree.keys().cloned().collect();
@@ -69,7 +89,6 @@ pub fn rank_common_candidates(
     let fam_b = tree.get(key_b).unwrap();
 
     let mut raw_candidates = Vec::new();
-
     for side in [Side::Before, Side::After] {
         let counts_a = fam_a.word_counts_for_side(side, dict);
         let counts_b = fam_b.word_counts_for_side(side, dict);
@@ -97,24 +116,49 @@ pub fn rank_common_candidates(
         .fold(0.0_f64, f64::max);
     let min_total = max_total * MIN_RELATIVE_VOLUME;
 
-    let mut filtered: Vec<DrillCandidate> = raw_candidates
-        .into_iter()
-        .filter(|c| (c.freq_a + c.freq_b) >= min_total)
-        .collect();
-
-    filtered.sort_by(|a, b| {
+    let sort_by_evenness = |a: &DrillCandidate, b: &DrillCandidate| {
         b.evenness
             .total_cmp(&a.evenness)
             .then_with(|| (b.freq_a + b.freq_b).total_cmp(&(a.freq_a + a.freq_b)))
             .then_with(|| a.word.cmp(&b.word))
-    });
+    };
 
-    filtered.truncate(limit);
-    filtered
+    let mut eligible = Vec::new();
+    let mut skipped = Vec::new();
+
+    for cand in raw_candidates {
+        let is_above_floor = (cand.freq_a + cand.freq_b) >= min_total;
+        match (mode, is_above_floor) {
+            (DrillMode::Normal, true) | (DrillMode::Rare, false) => eligible.push(cand),
+            (DrillMode::Normal, false) => skipped.push(SkippedCandidate {
+                candidate: cand,
+                reason: "<cutoff",
+            }),
+            (DrillMode::Rare, true) => skipped.push(SkippedCandidate {
+                candidate: cand,
+                reason: ">cutoff",
+            }),
+        }
+    }
+
+    eligible.sort_by(sort_by_evenness);
+    if eligible.len() > limit {
+        for extra in eligible.drain(limit..) {
+            skipped.push(SkippedCandidate {
+                candidate: extra,
+                reason: ">top 10",
+            });
+        }
+    }
+    skipped.sort_by(|a, b| sort_by_evenness(&a.candidate, &b.candidate));
+
+    DrillPlan {
+        selected: eligible,
+        skipped,
+    }
 }
 
-/// Builds 1-hop child `ComparisonJob`s by prepending (`Before`) or appending (`After`)
-/// each ranked `common` context word to every base alternative in `seed_job`.
+/// Builds 1-hop child `ComparisonJob`s from the selected drill candidates.
 pub fn build_drill_jobs(
     seed_job: &ComparisonJob,
     candidates: &[DrillCandidate],
@@ -159,4 +203,73 @@ pub fn build_drill_jobs(
     }
 
     jobs
+}
+
+fn color_word_by_side(side: Side, word: &str) -> String {
+    match side {
+        Side::Before => word.c(ORANGE).to_string(),
+        Side::After => word.c(RED).to_string(),
+    }
+}
+
+/// Prints a compact, horizontal post-drill summary of trails explored vs. skipped.
+pub fn print_drill_summary(
+    mode: DrillMode,
+    drilled: &[(DrillCandidate, AnalysisResult)],
+    skipped: &[SkippedCandidate],
+) {
+    let mode_tag = match mode {
+        DrillMode::Normal => "--drill",
+        DrillMode::Rare => "--drill-rare",
+    };
+    println!(
+        "\n=== {} ({}: {} / {}) ===",
+        "Drill Summary".c(BLUE),
+        mode_tag,
+        "Before".c(ORANGE),
+        "After".c(RED)
+    );
+
+    if drilled.is_empty() {
+        println!(" Drilled (0): (none)");
+    } else {
+        let items: Vec<String> = drilled
+            .iter()
+            .map(|(cand, res)| {
+                let w = color_word_by_side(cand.side, &cand.word);
+                let hit = match res.tree.len() {
+                    2 => "2".c(BLUE).to_string(),
+                    1 => res
+                        .tree
+                        .keys()
+                        .next()
+                        .and_then(|k| k.as_deref())
+                        .unwrap_or("1")
+                        .d()
+                        .to_string(),
+                    _ => "0".d().to_string(),
+                };
+                format!("{w} ({} → {hit})", cand.split_summary())
+            })
+            .collect();
+        println!(" Drilled ({}): {}", drilled.len(), items.join(", "));
+    }
+
+    for reason in ["<cutoff", ">cutoff", ">top 10"] {
+        let group: Vec<String> = skipped
+            .iter()
+            .filter(|s| s.reason == reason)
+            .map(|s| {
+                let w = color_word_by_side(s.candidate.side, &s.candidate.word);
+                format!("{w} ({})", s.candidate.split_summary())
+            })
+            .collect();
+        if !group.is_empty() {
+            println!(
+                " Skipped [{reason}] ({}): {}",
+                group.len(),
+                group.join(", ")
+            );
+        }
+    }
 }
