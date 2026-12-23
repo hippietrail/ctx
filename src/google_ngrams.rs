@@ -106,6 +106,10 @@ pub fn build_url(cfg: &Cfg) -> url::Url {
         url.query_pairs_mut()
             .append_pair("year_start", &year.iter().collect::<String>());
     }
+    if let Some(year) = cfg.until_year {
+        url.query_pairs_mut()
+            .append_pair("year_end", &year.iter().collect::<String>());
+    }
 
     url
 }
