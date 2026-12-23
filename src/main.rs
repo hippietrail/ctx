@@ -43,6 +43,7 @@ mod compare;
 mod config;
 mod google_ngrams;
 mod pos;
+mod tests;
 mod transform;
 mod types;
 

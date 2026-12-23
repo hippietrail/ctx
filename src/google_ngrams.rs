@@ -134,7 +134,7 @@ pub fn fetch_json(url: url::Url) -> Result<serde_json::Value, Box<dyn std::error
 /// # Returns
 /// A vector of general `crate::Row` structs containing the family, alternative,
 /// side, and context data.
-fn parse(cfg: &Cfg, items: Vec<NgramItem>) -> Result<Vec<crate::Row>, Box<dyn std::error::Error>> {
+pub fn parse(cfg: &Cfg, items: Vec<NgramItem>) -> Result<Vec<crate::Row>, Box<dyn std::error::Error>> {
     let mut seen_bases: HashSet<String> = HashSet::new();
 
     let rows: Vec<crate::Row> = items
@@ -216,6 +216,14 @@ fn parse(cfg: &Cfg, items: Vec<NgramItem>) -> Result<Vec<crate::Row>, Box<dyn st
     }
 
     Ok(rows)
+}
+
+#[cfg(test)]
+pub(crate) fn parse_items_for_test(
+    cfg: &Cfg,
+    items: Vec<NgramItem>,
+) -> Result<Vec<crate::Row>, Box<dyn std::error::Error>> {
+    parse(cfg, items)
 }
 
 pub fn fetch_google_ngrams(cfg: &Cfg) -> Result<Vec<crate::Row>, Box<dyn std::error::Error>> {
