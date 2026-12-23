@@ -13,7 +13,7 @@ The analysis works by:
 2. **Hierarchical Organization**: Organizes data into a `FamilyTree` structure (`Family → Alternative → Side → Context → (POS tags, frequency)`).
 3. **Set Operations & Frequency Weighting**: Compares two (or three) families using set operations (`union`, `intersection`, `difference`) and aggregates `timeseries` relative frequencies to highlight:
    - **Unique contexts** (color-coded by family) — words and POS tags that appear with only one family.
-   - **Shared contexts** (blue bracketed comparisons) — words and POS tags that appear with both families, ranked and weighted by relative frequency.
+   - **Shared contexts** (`common` comparisons) — words and POS tags that appear with both families, ranked and weighted by relative frequency.
 
 Developers can use this information to write [Harper](https://github.com/hippietrail/harper) linter rules that flag potential misuse of confusable terms based on their surrounding context.
 
@@ -23,9 +23,9 @@ Developers can use this information to write [Harper](https://github.com/hippiet
 - Computes mean relative frequency weights from Google Ngrams' `timeseries` data across the queried year range
 - Categorizes context words by part of speech using `harper-core`'s lexical dictionary
 - Compares 2 or 3 families of alternatives using set operations
-- Color-coded terminal output with relative frequency superscripts (e.g., `to¹⁰⁰`, `and³⁰˙¹²`)
+- Color-coded terminal output with relative frequency superscripts (e.g., `to¹⁰⁰`, `avoided¹³·⁶⁹ᐟ¹⁰⁰`)
 - Supports family grouping (`-f`) and automatic case-variant expansion (`--expand-families`)
-- Optional start-year filtering (`--since`) to focus on modern or period-specific usage
+- Optional start- and end-year filtering (`--since`, `--until`) to focus on modern or period-specific usage
 
 ## How It Works
 
@@ -64,8 +64,9 @@ cargo run --release -- affect effect
 # 3-way comparison
 cargo run --release -- there their "they ' re"
 
-# Filter data from a specific year onwards
+# Filter data from a specific year onwards (or within a year range)
 cargo run --release -- --since=1968 "point out some" "point some"
+cargo run --release -- --since=1942 --until=1982 "at all costs" "at all cost"
 
 # Group related forms into families (bare -f creates a family and includes that term)
 cargo run --release -- -f foo foos -f bar bars
@@ -82,13 +83,16 @@ cargo run --release -- --since=1962 --expand-families --common-words --no-common
 
 ## Command Line Arguments
 
+*(Note: `-h` / `--help` is not yet implemented.)*
+
 - `[terms...]` — Confusable terms or phrases to analyze (use quotes for multi-word phrases).
 - `--family <term>`, `--fam <term>`, `-f <term>` — Start a family named `<term>` and include `<term>` as its first alternative.
 - `--family=<name>`, `--fam=<name>`, `-f=<name>` — Start a family with symbolic label `<name>` without adding `<name>` as a search term.
 - `--expand-families` — Automatically generate case variants (lowercase, Title Case, ALL CAPS) for each alternative.
 - `--common-words`, `--no-common-words` — Show or hide shared context words across families (default: hide).
 - `--common-pos`, `--no-common-pos` — Show or hide shared POS categories across families (default: show).
-- `--since=<year>`, `--since-year=<year>` — Filter data from a specific 4-digit start year onwards.
+- `--since=<year>`, `--since-year=<year>` — Filter data from a specific 4-digit start year onwards (`year_start`).
+- `--until=<year>`, `--until-year=<year>` — Filter data up to a specific 4-digit end year (`year_end`).
 - `--debug`, `-d` — Enable debug output.
 
 > **Note:** Analysis requires **2 or 3 families**. If no `-f` flags are provided, each term is placed in its own individual family.
@@ -102,7 +106,7 @@ In 2-way comparison mode, `ctx` prints `Before` and `After` sections for both `W
 === Before WORDS ===
  Before family A: [words unique to A in orange]
  Before family B: [words unique to B in red]
- Before common : [words with freq¹⁰⁰ : family A] vs [words with freq¹²˙⁵ : family B]
+ Before common: word¹³·⁶⁹ᐟ¹⁰⁰ word⁴·⁴³ᐟ³¹·⁸⁴ ...
 === Before POS ===
  🌈J : [top words unique to A in orange] : family A
  📥P : [words : family A] vs [words : family B]   (shared POS in blue, when --common-pos is enabled)
@@ -110,15 +114,15 @@ In 2-way comparison mode, `ctx` prints `Before` and `After` sections for both `W
 === After WORDS ===
  After family A: [words unique to A in orange]
  After family B: [words unique to B in red]
- After common : [family A : words with freq¹⁰⁰] vs [family B : words with freq⁷˙³⁵]
+ After common: word⁹·⁵⁴ᐟ¹⁰⁰ word¹⁰·⁴⁶ᐟ⁷⁹·⁴⁶ ...
 === After POS ===
  ...
 ```
 
 - **Colors**: Family A is **orange**, Family B is **red**, and shared comparisons are **blue**.
 - **Out-of-vocabulary (OOV) tokens**: Words not found in Harper's dictionary are dimmed and wrapped in guillemets (e.g., `«ap-»`).
-- **POS tags**: Displayed as emoji + single-letter codes (e.g., `📦N` Noun, `🏃V` Verb, `🌈J` Adjective, `🤷R` Adverb, `📥P` Preposition, `👉D` Determiner, `🔗C` Conjunction, `📛O` Pronoun).
-- **Frequency superscripts**: Relative frequencies derived from Google Ngrams `timeseries` data, normalized on a `0–100` scale relative to the strongest collocate in each comparison group (with trailing zeros trimmed).
+- **POS tags**: Displayed as emoji + single-letter codes (e.g., `📦N` Noun, `🏃V` Verb, `🌈J` Adjective, `🤷R` Adverb, `📥P` Preposition, `👉D` Determiner, `🔗C` Conjunction, `👤I` Pronoun, `📛O` Proper Noun).
+- **Frequency superscripts**: Relative frequencies derived from Google Ngrams `timeseries` data, normalized on a `0–100` scale relative to the strongest collocate in each comparison group (with trailing zeros trimmed). Shared `common` words show both families' normalized scores separated by a superscript slash (`ˣᐟʸ`).
 
 ----
 

@@ -17,6 +17,7 @@ pub struct Cfg {
     pub alternatives: Vec<Alternative>,
     pub has_families: bool,
     pub since_year: Option<[char; 4]>,
+    pub until_year: Option<[char; 4]>,
     pub expand_families: bool,
     pub common_words: bool,
     pub common_pos: bool,
@@ -94,6 +95,7 @@ pub fn cli() -> Result<Cfg, Box<dyn std::error::Error>> {
         alternatives: Vec::new(),
         has_families: false,
         since_year: None,
+        until_year: None,
         expand_families: false,
         common_words: false,
         common_pos: true,
@@ -148,6 +150,18 @@ pub fn cli() -> Result<Cfg, Box<dyn std::error::Error>> {
             .find(|p| arg.starts_with(p))
         {
             cfg.since_year = match &arg[prefix.len()..] {
+                "" => None,
+                y if y.len() == 4 && y.chars().all(|c| c.is_ascii_digit()) => {
+                    let y = y.as_bytes();
+                    Some([y[0] as char, y[1] as char, y[2] as char, y[3] as char])
+                }
+                _ => return Err("Year must be exactly 4 digits".into()),
+            };
+        } else if let Some(prefix) = ["--until=", "--until-year="]
+            .into_iter()
+            .find(|p| arg.starts_with(p))
+        {
+            cfg.until_year = match &arg[prefix.len()..] {
                 "" => None,
                 y if y.len() == 4 && y.chars().all(|c| c.is_ascii_digit()) => {
                     let y = y.as_bytes();
