@@ -1,5 +1,6 @@
 use std::env;
 
+use crate::drill::DrillMode;
 use crate::job::ComparisonJob;
 
 /// Global configuration parsed from command-line arguments.
@@ -13,7 +14,7 @@ pub struct Cfg {
     pub common_words: bool,
     pub common_pos: bool,
     pub raw_tokens: bool,
-    pub drill: bool,
+    pub drill: Option<DrillMode>,
 }
 
 /// Parses command-line arguments into a configuration struct.
@@ -29,7 +30,7 @@ pub fn cli() -> Result<Cfg, Box<dyn std::error::Error>> {
         common_words: false,
         common_pos: true,
         raw_tokens: false,
-        drill: false,
+        drill: None,
     };
 
     let mut family = None;
@@ -100,7 +101,10 @@ pub fn cli() -> Result<Cfg, Box<dyn std::error::Error>> {
         } else if arg == "--no-raw-tokens" {
             cfg.raw_tokens = false;
         } else if arg == "--drill" {
-            cfg.drill = true;
+            cfg.drill = Some(DrillMode::Normal);
+            cfg.common_words = true;
+        } else if arg == "--drill-rare" {
+            cfg.drill = Some(DrillMode::Rare);
             cfg.common_words = true;
         } else if arg.starts_with('-') {
             return Err(format!("Unknown option: {}", arg).into());

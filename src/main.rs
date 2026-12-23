@@ -60,7 +60,7 @@ pub(crate) fn get_poses(dict: &FstDictionary, word: &str) -> pos::PosLookupResul
     }
 }
 
-fn render_result(dict: &FstDictionary, result: job::AnalysisResult, cfg: &config::Cfg) {
+fn render_result(dict: &FstDictionary, result: &job::AnalysisResult, cfg: &config::Cfg) {
     if let Some(label) = &result.label {
         println!("\n=== {label} ===");
     }
@@ -71,8 +71,8 @@ fn render_result(dict: &FstDictionary, result: job::AnalysisResult, cfg: &config
     );
 
     match result.tree.len() {
-        2 => compare_two(dict, result.tree, cfg),
-        n if n >= 3 => compare_n(dict, result.tree, cfg),
+        2 => compare_two(dict, result.tree.clone(), cfg),
+        n if n >= 3 => compare_n(dict, result.tree.clone(), cfg),
         n => {
             println!("Tree size must be at least 2 to run analysis, but got {n}");
         }
@@ -87,30 +87,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut root_job = seed_job.clone();
     let root_result = job::run_job(&mut root_job, &cfg, &dict)?;
 
-    let drill_jobs = if cfg.drill {
+    let drill_plan = if let Some(mode) = cfg.drill {
         if root_result.tree.len() == 2 {
-            let candidates =
-                drill::rank_common_candidates(&root_result.tree, &dict, drill::DEFAULT_DRILL_LIMIT);
-            drill::build_drill_jobs(&seed_job, &candidates, cfg.debug)
+            let plan =
+                drill::plan_drill(&root_result.tree, &dict, mode, drill::DEFAULT_DRILL_LIMIT);
+            if mode == drill::DrillMode::Rare && plan.selected.is_empty() {
+                eprintln!("⚠️ No rare common collocations found below the volume cutoff.");
+            }
+            Some((mode, plan))
         } else {
             eprintln!(
-                "⚠️ --drill currently supports 2-way comparisons only (got {} families)",
+                "⚠️ --drill / --drill-rare currently supports 2-way comparisons only (got {} families)",
                 root_result.tree.len()
             );
-            Vec::new()
+            None
         }
     } else {
-        Vec::new()
+        None
     };
 
-    render_result(&dict, root_result, &cfg);
+    render_result(&dict, &root_result, &cfg);
 
-    for (idx, mut child_job) in drill_jobs.into_iter().enumerate() {
-        if idx > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(300));
+    if let Some((mode, plan)) = drill_plan {
+        let drill_jobs = drill::build_drill_jobs(&seed_job, &plan.selected, cfg.debug);
+        let mut drilled_outcomes = Vec::new();
+
+        for (idx, (cand, mut child_job)) in plan.selected.into_iter().zip(drill_jobs).enumerate() {
+            if idx > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+            let child_result = job::run_job(&mut child_job, &cfg, &dict)?;
+            render_result(&dict, &child_result, &cfg);
+            drilled_outcomes.push((cand, child_result));
         }
-        let child_result = job::run_job(&mut child_job, &cfg, &dict)?;
-        render_result(&dict, child_result, &cfg);
+
+        drill::print_drill_summary(mode, &drilled_outcomes, &plan.skipped);
     }
 
     Ok(())
