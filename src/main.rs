@@ -1,6 +1,7 @@
 mod colour;
 mod compare;
 mod config;
+mod drill;
 mod google_ngrams;
 mod job;
 mod pos;
@@ -59,15 +60,9 @@ pub(crate) fn get_poses(dict: &FstDictionary, word: &str) -> pos::PosLookupResul
     }
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut cfg = config::cli()?;
-    let dict = FstDictionary::curated();
-
-    let mut initial_job = std::mem::take(&mut cfg.initial_job);
-    let result = job::run_job(&mut initial_job, &cfg, &dict)?;
-
+fn render_result(dict: &FstDictionary, result: job::AnalysisResult, cfg: &config::Cfg) {
     if let Some(label) = &result.label {
-        println!("=== Context: {label} ===");
+        println!("\n=== {label} ===");
     }
 
     println!(
@@ -76,11 +71,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     match result.tree.len() {
-        2 => compare_two(&dict, result.tree, &cfg),
-        n if n >= 3 => compare_n(&dict, result.tree, &cfg),
+        2 => compare_two(dict, result.tree, cfg),
+        n if n >= 3 => compare_n(dict, result.tree, cfg),
         n => {
             println!("Tree size must be at least 2 to run analysis, but got {n}");
         }
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut cfg = config::cli()?;
+    let dict = FstDictionary::curated();
+
+    let seed_job = std::mem::take(&mut cfg.initial_job);
+    let mut root_job = seed_job.clone();
+    let root_result = job::run_job(&mut root_job, &cfg, &dict)?;
+
+    let drill_jobs = if cfg.drill {
+        if root_result.tree.len() == 2 {
+            let candidates =
+                drill::rank_common_candidates(&root_result.tree, &dict, drill::DEFAULT_DRILL_LIMIT);
+            drill::build_drill_jobs(&seed_job, &candidates, cfg.debug)
+        } else {
+            eprintln!(
+                "⚠️ --drill currently supports 2-way comparisons only (got {} families)",
+                root_result.tree.len()
+            );
+            Vec::new()
+        }
+    } else {
+        Vec::new()
+    };
+
+    render_result(&dict, root_result, &cfg);
+
+    for (idx, mut child_job) in drill_jobs.into_iter().enumerate() {
+        if idx > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+        let child_result = job::run_job(&mut child_job, &cfg, &dict)?;
+        render_result(&dict, child_result, &cfg);
     }
 
     Ok(())
