@@ -158,6 +158,38 @@ pub fn plan_drill(
     }
 }
 
+/// Expands every alternative (and optional family label) in `seed_job` by prepending or
+/// appending `affix`.
+pub fn expand_job_with_affix(
+    seed_job: &ComparisonJob,
+    side: Side,
+    affix: &str,
+    label: String,
+    debug: bool,
+) -> (ComparisonJob, Vec<String>) {
+    let mut child = ComparisonJob {
+        label: Some(label),
+        alternatives: Vec::new(),
+        has_families: seed_job.has_families,
+    };
+
+    let mut signature = Vec::new();
+    for alt in &seed_job.alternatives {
+        let expanded_phrase = match side {
+            Side::Before => format!("{affix} {}", alt.raw),
+            Side::After => format!("{} {affix}", alt.raw),
+        };
+        let expanded_fam = alt.fam.as_ref().map(|f| match side {
+            Side::Before => format!("{affix} {f}"),
+            Side::After => format!("{f} {affix}"),
+        });
+        signature.push(expanded_phrase.clone());
+        child.add_alternative(&expanded_phrase, expanded_fam, debug);
+    }
+    child.normalize_families();
+    (child, signature)
+}
+
 /// Builds 1-hop child `ComparisonJob`s from the selected drill candidates.
 pub fn build_drill_jobs(
     seed_job: &ComparisonJob,
@@ -180,27 +212,39 @@ pub fn build_drill_jobs(
             cand.split_summary()
         );
 
-        let mut child = ComparisonJob {
-            label: Some(label),
-            alternatives: Vec::new(),
-            has_families: seed_job.has_families,
-        };
-
-        let mut signature = Vec::new();
-        for alt in &seed_job.alternatives {
-            let expanded_phrase = match cand.side {
-                Side::Before => format!("{} {}", cand.word, alt.raw),
-                Side::After => format!("{} {}", alt.raw, cand.word),
-            };
-            let expanded_fam = alt.fam.as_ref().map(|f| match cand.side {
-                Side::Before => format!("{} {f}", cand.word),
-                Side::After => format!("{f} {}", cand.word),
-            });
-            signature.push(expanded_phrase.clone());
-            child.add_alternative(&expanded_phrase, expanded_fam, debug);
+        let (child, signature) =
+            expand_job_with_affix(seed_job, cand.side, &cand.word, label, debug);
+        if seen_phrases.insert(signature) {
+            jobs.push(child);
         }
-        child.normalize_families();
+    }
 
+    jobs
+}
+
+/// Builds sweep `ComparisonJob`s from user-supplied `-p` / `--prefix` and `-s` / `--suffix` lists.
+pub fn build_affix_sweep_jobs(
+    seed_job: &ComparisonJob,
+    prefixes: &[String],
+    suffixes: &[String],
+    debug: bool,
+) -> Vec<ComparisonJob> {
+    let total = prefixes.len() + suffixes.len();
+    let mut jobs = Vec::new();
+    let mut seen_phrases: HashSet<Vec<String>> = HashSet::new();
+
+    let items = prefixes
+        .iter()
+        .map(|w| (Side::Before, w))
+        .chain(suffixes.iter().map(|w| (Side::After, w)));
+
+    for (idx, (side, affix)) in items.enumerate() {
+        let side_label = match side {
+            Side::Before => "Prefix",
+            Side::After => "Suffix",
+        };
+        let label = format!("Sweep [{}/{}] {side_label}: \"{affix}\"", idx + 1, total);
+        let (child, signature) = expand_job_with_affix(seed_job, side, affix, label, debug);
         if seen_phrases.insert(signature) {
             jobs.push(child);
         }

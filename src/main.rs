@@ -79,18 +79,18 @@ fn render_result(dict: &FstDictionary, result: &job::AnalysisResult, cfg: &confi
     }
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut cfg = config::cli()?;
-    let dict = FstDictionary::curated();
-
-    let seed_job = std::mem::take(&mut cfg.initial_job);
+fn run_and_maybe_drill(
+    seed_job: &job::ComparisonJob,
+    cfg: &config::Cfg,
+    dict: &harper_core::spell::FstDictionary,
+) -> Result<(), Box<dyn std::error::Error>> {
     let mut root_job = seed_job.clone();
-    let root_result = job::run_job(&mut root_job, &cfg, &dict)?;
+    let root_result = job::run_job(&mut root_job, cfg, dict)?;
 
     let drill_plan = if let Some(mode) = cfg.drill {
         if root_result.tree.len() == 2 {
             let plan =
-                drill::plan_drill(&root_result.tree, &dict, mode, drill::DEFAULT_DRILL_LIMIT);
+                drill::plan_drill(&root_result.tree, dict, mode, drill::DEFAULT_DRILL_LIMIT);
             if mode == drill::DrillMode::Rare && plan.selected.is_empty() {
                 eprintln!("⚠️ No rare common collocations found below the volume cutoff.");
             }
@@ -106,22 +106,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None
     };
 
-    render_result(&dict, &root_result, &cfg);
+    render_result(dict, &root_result, cfg);
 
     if let Some((mode, plan)) = drill_plan {
-        let drill_jobs = drill::build_drill_jobs(&seed_job, &plan.selected, cfg.debug);
+        let drill_jobs = drill::build_drill_jobs(seed_job, &plan.selected, cfg.debug);
         let mut drilled_outcomes = Vec::new();
 
         for (idx, (cand, mut child_job)) in plan.selected.into_iter().zip(drill_jobs).enumerate() {
             if idx > 0 {
                 std::thread::sleep(std::time::Duration::from_millis(300));
             }
-            let child_result = job::run_job(&mut child_job, &cfg, &dict)?;
-            render_result(&dict, &child_result, &cfg);
+            let child_result = job::run_job(&mut child_job, cfg, dict)?;
+            render_result(dict, &child_result, cfg);
             drilled_outcomes.push((cand, child_result));
         }
 
         drill::print_drill_summary(mode, &drilled_outcomes, &plan.skipped);
+    }
+
+    Ok(())
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut cfg = config::cli()?;
+    let dict = FstDictionary::curated();
+
+    let seed_job = std::mem::take(&mut cfg.initial_job);
+
+    if cfg.prefixes.is_empty() && cfg.suffixes.is_empty() {
+        run_and_maybe_drill(&seed_job, &cfg, &dict)?;
+    } else {
+        let sweep_jobs =
+            drill::build_affix_sweep_jobs(&seed_job, &cfg.prefixes, &cfg.suffixes, cfg.debug);
+        for (idx, sweep_job) in sweep_jobs.iter().enumerate() {
+            if idx > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+            run_and_maybe_drill(sweep_job, &cfg, &dict)?;
+        }
     }
 
     Ok(())
