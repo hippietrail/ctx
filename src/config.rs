@@ -15,6 +15,18 @@ pub struct Cfg {
     pub common_pos: bool,
     pub raw_tokens: bool,
     pub drill: Option<DrillMode>,
+    pub prefixes: Vec<String>,
+    pub suffixes: Vec<String>,
+}
+
+enum ArgMode {
+    Default,
+    FamilyHead,
+    Family(Option<String>),
+    PrefixHead,
+    Prefix,
+    SuffixHead,
+    Suffix,
 }
 
 /// Parses command-line arguments into a configuration struct.
@@ -31,51 +43,105 @@ pub fn cli() -> Result<Cfg, Box<dyn std::error::Error>> {
         common_pos: true,
         raw_tokens: false,
         drill: None,
+        prefixes: Vec::new(),
+        suffixes: Vec::new(),
     };
 
-    let mut family = None;
-    let mut expect_family_head = false;
+    let mut mode = ArgMode::Default;
 
     for arg in args {
-        if expect_family_head {
-            if arg.starts_with('-') {
-                return Err(format!(
-                    "Expected alternative following -f / --family, found option '{}'",
-                    arg
-                )
-                .into());
+        match &mode {
+            ArgMode::FamilyHead => {
+                if arg.starts_with('-') {
+                    return Err(format!(
+                        "Expected alternative following -f / --family, found option '{}'",
+                        arg
+                    )
+                    .into());
+                }
+                let fam = Some(arg.clone());
+                if cfg.debug {
+                    println!("👉Family: {}", arg);
+                }
+                cfg.initial_job.add_alternative(&arg, fam.clone(), cfg.debug);
+                mode = ArgMode::Family(fam);
+                continue;
             }
-            family = Some(arg.clone());
-            if cfg.debug {
-                println!("👉Family: {}", arg);
+            ArgMode::PrefixHead => {
+                if arg.starts_with('-') {
+                    return Err(format!(
+                        "Expected prefix following -p / --prefix, found option '{}'",
+                        arg
+                    )
+                    .into());
+                }
+                cfg.prefixes.push(arg);
+                mode = ArgMode::Prefix;
+                continue;
             }
-            cfg.initial_job
-                .add_alternative(&arg, family.clone(), cfg.debug);
-            expect_family_head = false;
-            continue;
+            ArgMode::SuffixHead => {
+                if arg.starts_with('-') {
+                    return Err(format!(
+                        "Expected suffix following -s / --suffix, found option '{}'",
+                        arg
+                    )
+                    .into());
+                }
+                cfg.suffixes.push(arg);
+                mode = ArgMode::Suffix;
+                continue;
+            }
+            _ => {}
         }
 
         if arg == "--raw" {
             cfg.raw = true;
         } else if ["--debug", "-d"].contains(&arg.as_str()) {
             cfg.debug = true;
+        } else if ["--reset", "-r"].contains(&arg.as_str()) {
+            mode = ArgMode::Default;
         } else if ["--family", "--fam", "-f"].contains(&arg.as_str()) {
-            expect_family_head = true;
+            mode = ArgMode::FamilyHead;
             cfg.initial_job.has_families = true;
         } else if ["--family=", "--fam=", "-f="]
             .iter()
             .any(|p| arg.starts_with(p))
         {
-            family = match arg.split('=').nth(1) {
+            let fam = match arg.split('=').nth(1) {
                 None | Some("") => None,
                 Some(s) => Some(s.to_string()),
             };
             if cfg.debug
-                && let Some(f) = &family
+                && let Some(f) = &fam
             {
                 println!("👉Family: {}", f);
             }
             cfg.initial_job.has_families = true;
+            mode = ArgMode::Family(fam);
+        } else if ["--prefix", "--before", "-p"].contains(&arg.as_str()) {
+            mode = ArgMode::PrefixHead;
+        } else if let Some(prefix) = ["--prefix=", "--before=", "-p="]
+            .into_iter()
+            .find(|p| arg.starts_with(p))
+        {
+            let val = &arg[prefix.len()..];
+            if val.is_empty() {
+                return Err("Expected non-empty prefix after -p= / --prefix=".into());
+            }
+            cfg.prefixes.push(val.to_string());
+            mode = ArgMode::Prefix;
+        } else if ["--suffix", "--after", "-s"].contains(&arg.as_str()) {
+            mode = ArgMode::SuffixHead;
+        } else if let Some(prefix) = ["--suffix=", "--after=", "-s="]
+            .into_iter()
+            .find(|p| arg.starts_with(p))
+        {
+            let val = &arg[prefix.len()..];
+            if val.is_empty() {
+                return Err("Expected non-empty suffix after -s= / --suffix=".into());
+            }
+            cfg.suffixes.push(val.to_string());
+            mode = ArgMode::Suffix;
         } else if let Some(prefix) = ["--since=", "--since-year="]
             .into_iter()
             .find(|p| arg.starts_with(p))
@@ -109,13 +175,37 @@ pub fn cli() -> Result<Cfg, Box<dyn std::error::Error>> {
         } else if arg.starts_with('-') {
             return Err(format!("Unknown option: {}", arg).into());
         } else {
-            cfg.initial_job
-                .add_alternative(&arg, family.clone(), cfg.debug);
+            match &mode {
+                ArgMode::Default => {
+                    cfg.initial_job.add_alternative(&arg, None, cfg.debug);
+                }
+                ArgMode::Family(fam) => {
+                    cfg.initial_job.add_alternative(&arg, fam.clone(), cfg.debug);
+                }
+                ArgMode::Prefix => {
+                    cfg.prefixes.push(arg);
+                }
+                ArgMode::Suffix => {
+                    cfg.suffixes.push(arg);
+                }
+                ArgMode::FamilyHead | ArgMode::PrefixHead | ArgMode::SuffixHead => unreachable!(),
+            }
         }
     }
 
-    if expect_family_head {
-        return Err("Expected alternative following -f / --family flag at end of arguments".into());
+    match mode {
+        ArgMode::FamilyHead => {
+            return Err(
+                "Expected alternative following -f / --family flag at end of arguments".into(),
+            );
+        }
+        ArgMode::PrefixHead => {
+            return Err("Expected prefix following -p / --prefix flag at end of arguments".into());
+        }
+        ArgMode::SuffixHead => {
+            return Err("Expected suffix following -s / --suffix flag at end of arguments".into());
+        }
+        _ => {}
     }
 
     cfg.initial_job.normalize_families();

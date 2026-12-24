@@ -2,6 +2,8 @@
 
 (formerly "cngd", for "contextual n-gram differencer")
 
+![ctx banner](banner.jpg)
+
 ## Purpose
 
 This tool analyzes commonly confused English words or phrases (e.g., `"affect"` / `"effect"`, `"point out some"` / `"point some"`) to identify discriminative patterns that help developers write grammar checker rules.
